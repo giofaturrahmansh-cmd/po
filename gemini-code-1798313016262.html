@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Photo Booth LDR — Live Studio</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(circle at top, #2a1830 0%, #0d0c13 55%, #07070a 100%);
+      color: #f4f2f7;
+      min-height: 100vh;
+      padding: 16px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    .glass {
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 22px;
+      padding: 16px;
+    }
+    .header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+    .title { margin: 0; font-size: 24px; font-weight: 800; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .grid-main { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; align-items: start; }
+    @media (max-width: 900px) { .grid-main { grid-template-columns: 1fr; } }
+    .cams { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; position: relative; }
+    .cam-box {
+      position: relative; aspect-ratio: 4 / 3; background: #09090d;
+      border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
+    }
+    video, .cam-box img { width: 100%; height: 100%; object-fit: cover; }
+    .mirror { transform: scaleX(-1); }
+    .tag {
+      position: absolute; left: 8px; bottom: 8px; font-size: 11px;
+      background: rgba(0,0,0,0.65); padding: 3px 9px; border-radius: 999px;
+    }
+    button, input, select {
+      border-radius: 12px; border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(0,0,0,0.38); color: #fff; padding: 9px 12px; font-size: 13px;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    button:hover { background: rgba(255,255,255,0.16); }
+    .btn-rose { background: #e11d48; border-color: #fb7185; }
+    .btn-green { background: #10b981; color: #07130e; border-color: #34d399; font-weight: 800; }
+    .btn-grad { background: linear-gradient(90deg,#e11d48,#c026d3); border: none; font-weight: 800; }
+    .btn-light { background: #fff; color: #111; font-weight: 800; width: 100%; }
+    .active-pill { border-color: #fb7185 !important; background: rgba(244,63,94,0.22) !important; color: #fecdd3 !important; }
+    .filter-normal { filter: none; }
+    .filter-bw { filter: grayscale(100%) contrast(1.12); }
+    .filter-vintage { filter: sepia(0.45) contrast(1.06) brightness(0.95) saturate(1.2); }
+    .filter-soft { filter: brightness(1.07) contrast(0.92) saturate(1.08); }
+    .countdown {
+      position: absolute; inset: 0; z-index: 20; background: rgba(0,0,0,0.65);
+      display: none; flex-direction: column; align-items: center; justify-content: center; border-radius: 14px;
+    }
+    .countdown.show { display: flex; }
+    .countdown span:first-child { font-size: 64px; font-weight: 900; }
+    #flash {
+      position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; z-index: 9999;
+      transition: opacity 0.14s ease-out;
+    }
+    #flash.on { opacity: 0.92; transition: none; }
+    canvas { max-width: 100%; height: auto; border-radius: 10px; background: #0b0b10; display: block; margin: 0 auto; }
+    pre { margin: 0; background: rgba(0,0,0,0.45); padding: 10px; border-radius: 12px; font-size: 11px; height: 104px; overflow: auto; }
+    .stack { display: flex; flex-direction: column; gap: 12px; }
+    .sub-label { font-size: 12px; color: #a1a1aa; margin-bottom: 6px; display: block; }
+  </style>
+</head>
+<body>
+  <div id="flash"></div>
+  <div class="wrap">
+    <header class="glass header">
+      <div>
+        <div style="font-size:12px;color:#fda4af;">● Supabase Broadcast Live Studio</div>
+        <h1 class="title">Photo Booth LDR</h1>
+      </div>
+      <div class="row">
+        <span id="status" style="font-size:12px;color:#fcd34d;padding:8px 10px;border-radius:10px;background:rgba(0,0,0,0.35);">Belum connect</span>
+        <input id="roomInput" value="LDR123" maxlength="8" style="width:96px;font-family:monospace;text-transform:uppercase;" />
+        <button id="btnConnect" class="btn-rose">Connect</button>
+        <button id="btnCopyLink">Salin Link</button>
+      </div>
+    </header>
+
+    <div class="grid-main">
+      <div class="stack">
+        <section class="glass stack">
+          <div class="header">
+            <strong>Live Booth View</strong>
+            <div class="row">
+              <button id="btnLive" class="btn-green">Mulai Live</button>
+              <button id="btnFlip">🔄 Flip</button>
+              <button id="btnMirror">🪞 Mirror: ON</button>
+              <button id="btnSound">🔊 Shutter: ON</button>
+            </div>
+          </div>
+
+          <div class="cams">
+            <div id="countdownBox" class="countdown">
+              <span id="countdownNum">3</span>
+              <span id="countdownSlot" style="font-size:12px;color:#fda4af;">Pose 1</span>
+            </div>
+            <div class="cam-box">
+              <video id="localVideo" autoplay playsinline muted class="mirror filter-normal"></video>
+              <span class="tag">Kamu</span>
+            </div>
+            <div class="cam-box">
+              <img id="remoteLive" alt="Live pasangan" style="display:none;" />
+              <div id="remoteIdle" style="text-align:center;font-size:12px;color:#a1a1aa;padding:10px;">💌<br/>Menunggu live pasangan...</div>
+              <span class="tag">Pasangan</span>
+            </div>
+          </div>
+
+          <div class="row" style="display:grid;grid-template-columns:repeat(3,1fr);">
+            <button id="btnSnapOne">📸 Jepret Masuk Strip</button>
+            <button id="btnBoothSession" class="btn-grad">🎬 Sesi Booth (3-2-1)</button>
+            <button id="btnClear">🗑️ Reset Strip</button>
+          </div>
+        </section>
+
+        <section class="glass stack">
+          <strong>Pilihan Photo Booth</strong>
+          <div class="cams">
+            <div>
+              <span class="sub-label">Layout Strip</span>
+              <div class="row" id="layoutGroup">
+                <button data-cut="2" class="cut-btn">2-Cut</button>
+                <button data-cut="3" class="cut-btn active-pill">3-Cut</button>
+                <button data-cut="4" class="cut-btn">4-Cut</button>
+              </div>
+            </div>
+            <div>
+              <span class="sub-label">Interval Live Frame</span>
+              <select id="fpsSelect" style="width:100%;">
+                <option value="220" selected>220 ms (~4.5 fps)</option>
+                <option value="350">350 ms (~2.8 fps)</option>
+                <option value="160">160 ms (~6 fps)</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <span class="sub-label">Tema Frame</span>
+            <div class="row" id="themeGroup"></div>
+          </div>
+
+          <div>
+            <span class="sub-label">Filter Studio</span>
+            <div class="row" id="filterGroup">
+              <button data-filter="normal" class="flt-btn active-pill">Normal</button>
+              <button data-filter="bw" class="flt-btn">B&amp;W</button>
+              <button data-filter="vintage" class="flt-btn">Warm Vintage</button>
+              <button data-filter="soft" class="flt-btn">Soft Glow</button>
+            </div>
+          </div>
+
+          <div>
+            <span class="sub-label">Stiker Dekorasi Strip</span>
+            <div class="row" id="stickerGroup">
+              <button data-sticker="💖" class="stk-btn">💖</button>
+              <button data-sticker="✨" class="stk-btn">✨</button>
+              <button data-sticker="🎀" class="stk-btn">🎀</button>
+              <button data-sticker="🧸" class="stk-btn">🧸</button>
+              <button data-sticker="🌸" class="stk-btn">🌸</button>
+              <button data-sticker="💌" class="stk-btn">💌</button>
+              <button id="btnClearStickers">Hapus Stiker</button>
+            </div>
+          </div>
+
+          <div class="cams">
+            <input id="captionInput" value="Us &amp; Distance • Photobooth" maxlength="40" />
+            <label class="row" style="padding:8px 12px;border-radius:12px;background:rgba(0,0,0,0.35);">
+              <input id="showDateCheck" type="checkbox" checked />
+              <span style="font-size:12px;">Tampilkan tanggal</span>
+            </label>
+          </div>
+        </section>
+
+        <pre id="log"></pre>
+      </div>
+
+      <section class="glass stack">
+        <div class="header">
+          <strong>Hasil Photo Strip</strong>
+          <span id="slotCounter" style="font-size:12px;color:#a1a1aa;">0 / 3 slot</span>
+        </div>
+        <canvas id="stripCanvas"></canvas>
+        <button id="btnDownload" class="btn-light">⬇️ Download PNG</button>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://bkzdgodxanwweeknwgkl.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_4p-uCK0h98q1o4M004yGZg_sF4kO3BS';
+
+    const THEMES = {
+      midnight: { label: 'Midnight', bg: '#111116', text: '#F8F7FA', sub: '#9CA3AF', border: '#2A2A35', swatch: '#18181F' },
+      white:    { label: 'White',    bg: '#FFFFFF', text: '#1F1F24', sub: '#6E6E77', border: '#E5E7EB', swatch: '#FFFFFF' },
+      pink:     { label: 'Pink',     bg: '#FDE8EE', text: '#5A2838', sub: '#9A5B6F', border: '#F7C9D6', swatch: '#F7B8CB' },
+      cream:    { label: 'Cream',    bg: '#F5EFE0', text: '#3F3528', sub: '#7C6D59', border: '#E3D6BE', swatch: '#E9DEC5' },
+      lavender: { label: 'Lavender', bg: '#EFEAF8', text: '#3A2E58', sub: '#6D5C94', border: '#DCD1F0', swatch: '#C9B9EA' },
+      matcha:   { label: 'Matcha',   bg: '#E8F0E6', text: '#263A24', sub: '#567252', border: '#CEDDC9', swatch: '#B9D1B3' }
+    };
+    const FILTER_CSS = {
+      normal: 'none',
+      bw: 'grayscale(100%) contrast(1.12)',
+      vintage: 'sepia(0.45) contrast(1.06) brightness(0.95) saturate(1.2)',
+      soft: 'brightness(1.07) contrast(0.92) saturate(1.08)'
+    };
+
+    const logEl = document.getElementById('log');
+    const statusEl = document.getElementById('status');
+    const localVideo = document.getElementById('localVideo');
+    const remoteLive = document.getElementById('remoteLive');
+    const remoteIdle = document.getElementById('remoteIdle');
+    const stripCanvas = document.getElementById('stripCanvas');
+    const log = (m) => { logEl.textContent += `[${new Date().toLocaleTimeString()}] ${m}\n`; logEl.scrollTop = logEl.scrollHeight; };
+
+    window.addEventListener('error', (e) => log(`JS Error: ${e.message}`));
+    window.addEventListener('unhandledrejection', (e) => log(`Promise Error: ${e.reason?.message || e.reason}`));
+
+    let sb = null, channel = null, isSub = false, liveTimer = null, isLive = false, isBusy = false, sendingFrame = false;
+    let facingMode = 'user', isMirrored = true, soundOn = true, layoutCut = 3, themeKey = 'midnight', filterKey = 'normal';
+    const myPhotos = [], partnerPhotos = [], stickers = [];
+
+    function initSupabase() {
+      if (sb) return sb;
+      if (!window.supabase?.createClient) {
+        log('ERROR: SDK Supabase belum termuat.');
+        return null;
+      }
+      try {
+        sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+        return sb;
+      } catch (e) {
+        log('Supabase init gagal: ' + e.message);
+        return null;
+      }
+    }
+    initSupabase();
+
+    const playShutter = () => {
+      if (!soundOn) return;
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(920, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(140, ctx.currentTime + 0.08);
+        gain.gain.setValueAtTime(0.18, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(); osc.stop(ctx.currentTime + 0.1);
+      } catch {}
+    };
+
+    const sendBroadcast = async (payload) => {
+      if (!channel || !isSub) return;
+      try {
+        const res = await channel.send({ type: 'broadcast', event: 'live', payload });
+        if (res !== 'ok' && payload.type !== 'frame') log(`Broadcast ${payload.type}: ${res}`);
+      } catch (e) {
+        if (payload.type !== 'frame') log(`Kirim gagal: ${e.message}`);
+      }
+    };
+
+    const loadImg = (src) => new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.src = src; });
+
+    function normalizeSticker(raw) {
+      return {
+        emoji: String(raw?.emoji || '💖'),
+        slotIdx: Number.isFinite(Number(raw?.slotIdx)) ? Math.max(0, Number(raw.slotIdx)) : stickers.length % layoutCut,
+        side: raw?.side === 'right' ? 'right' : 'left',
+        jitterX: Number.isFinite(Number(raw?.jitterX)) ? Number(raw.jitterX) : 0,
+        jitterY: Number.isFinite(Number(raw?.jitterY)) ? Number(raw.jitterY) : 0
+      };
+    }
+
+    function snapDataUrl(w, h, quality) {
+      if (!localVideo.videoWidth || !localVideo.videoHeight) return null;
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const ctx = c.getContext('2d');
+      ctx.filter = FILTER_CSS[filterKey] || 'none';
+      if (isMirrored) { ctx.translate(w, 0); ctx.scale(-1, 1); }
+      ctx.drawImage(localVideo, 0, 0, w, h);
+      return c.toDataURL('image/jpeg', quality);
+    }
+
+    function applyTheme(key, sync = true) {
+      if (!THEMES[key]) return; themeKey = key;
+      document.querySelectorAll('.thm-btn').forEach((b) => b.classList.toggle('active-pill', b.dataset.theme === key));
+      renderStrip(); if (sync) sendBroadcast({ type: 'theme', value: key });
+    }
+    function applyFilter(key, sync = true) {
+      if (!FILTER_CSS[key]) return; filterKey = key;
+      localVideo.className = `${isMirrored ? 'mirror ' : ''}filter-${key}`;
+      document.querySelectorAll('.flt-btn').forEach((b) => b.classList.toggle('active-pill', b.dataset.filter === key));
+      renderStrip(); if (sync) sendBroadcast({ type: 'filter', value: key });
+    }
+    function applyLayout(cut, sync = true) {
+      const parsed = Number(cut);
+      if (![2, 3, 4].includes(parsed)) return;
+      layoutCut = parsed;
+      document.querySelectorAll('.cut-btn').forEach((b) => b.classList.toggle('active-pill', Number(b.dataset.cut) === layoutCut));
+      renderStrip(); if (sync) sendBroadcast({ type: 'layout', value: layoutCut });
+    }
+
+    function drawPhotoBox(ctx, img, x, y, w, h, border, label) {
+      ctx.fillStyle = 'rgba(128,128,128,0.12)'; ctx.fillRect(x, y, w, h);
+      if (img) ctx.drawImage(img, x, y, w, h);
+      else {
+        ctx.strokeStyle = border; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+        ctx.fillStyle = border; ctx.font = '600 14px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText(label, x + w / 2, y + h / 2);
+      }
+    }
+
+    function renderStrip() {
+      const t = THEMES[themeKey], pad = 28, gap = 14, pw = 320, ph = 240, footerH = 74;
+      stripCanvas.width = pad * 2 + pw * 2 + gap;
+      stripCanvas.height = pad * 2 + layoutCut * ph + (layoutCut - 1) * gap + footerH;
+      const ctx = stripCanvas.getContext('2d');
+      ctx.fillStyle = t.bg; ctx.fillRect(0, 0, stripCanvas.width, stripCanvas.height);
+
+      for (let i = 0; i < layoutCut; i++) {
+        const y = pad + i * (ph + gap);
+        drawPhotoBox(ctx, myPhotos[i], pad, y, pw, ph, t.border, 'KAMU');
+        drawPhotoBox(ctx, partnerPhotos[i], pad + pw + gap, y, pw, ph, t.border, 'PASANGAN');
+      }
+      for (const s of stickers) {
+        if (s.slotIdx >= layoutCut) continue;
+        const y = pad + s.slotIdx * (ph + gap);
+        const baseX = s.side === 'left' ? pad + pw - 22 : pad + pw * 2 + gap - 22;
+        ctx.font = '38px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(s.emoji, baseX + s.jitterX * 70, y + 36 + s.jitterY * 50);
+      }
+      ctx.fillStyle = t.text; ctx.font = '600 22px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(document.getElementById('captionInput').value || 'Photo Booth LDR', stripCanvas.width / 2, stripCanvas.height - 36);
+      if (document.getElementById('showDateCheck').checked) {
+        ctx.fillStyle = t.sub; ctx.font = '13px sans-serif';
+        ctx.fillText(new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }), stripCanvas.width / 2, stripCanvas.height - 14);
+      }
+      document.getElementById('slotCounter').textContent = `${Math.min(layoutCut, Math.max(myPhotos.length, partnerPhotos.length))} / ${layoutCut} slot`;
+    }
+
+    async function ensureCamera() {
+      if (localVideo.srcObject && localVideo.videoWidth > 0) return true;
+      if (!navigator.mediaDevices?.getUserMedia) {
+        log('Browser tidak mendukung kamera (pastikan HTTPS).');
+        return false;
+      }
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+      } catch {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        } catch (e2) {
+          log(`Kamera gagal (${e2.name}): ${e2.message}`);
+          return false;
+        }
+      }
+      localVideo.srcObject = stream;
+      if (localVideo.readyState < 2) {
+        await new Promise((r) => localVideo.addEventListener('loadedmetadata', r, { once: true }));
+      }
+      try { await localVideo.play(); } catch {}
+      log('Kamera aktif.');
+      return true;
+    }
+
+    async function captureSingleSlot(slotIndex) {
+      const flash = document.getElementById('flash'); flash.classList.add('on'); playShutter();
+      setTimeout(() => flash.classList.remove('on'), 140);
+      const photo = snapDataUrl(640, 480, 0.72);
+      if (!photo) return;
+      myPhotos[slotIndex] = await loadImg(photo); renderStrip();
+      await sendBroadcast({ type: 'snap', slotIndex, dataUrl: photo });
+      log(`Slot ${slotIndex + 1} terjepret.`);
+    }
+
+    async function runBoothSession(sync = true) {
+      if (isBusy || !(await ensureCamera())) return;
+      isBusy = true; if (sync) await sendBroadcast({ type: 'session' });
+      const box = document.getElementById('countdownBox'), num = document.getElementById('countdownNum'), lbl = document.getElementById('countdownSlot');
+      box.classList.add('show');
+      try {
+        for (let i = 0; i < layoutCut; i++) {
+          lbl.textContent = `Pose ${i + 1} dari ${layoutCut}`;
+          for (const n of [3, 2, 1]) { num.textContent = n; await new Promise((r) => setTimeout(r, 650)); }
+          await captureSingleSlot(i);
+          await new Promise((r) => setTimeout(r, 450));
+        }
+      } finally {
+        box.classList.remove('show');
+        isBusy = false;
+      }
+    }
+
+    const themeGroup = document.getElementById('themeGroup');
+    themeGroup.innerHTML = Object.entries(THEMES).map(([k, t]) =>
+      `<button data-theme="${k}" class="thm-btn ${k === themeKey ? 'active-pill' : ''}" style="background:${t.swatch};color:${k === 'midnight' ? '#fff' : '#111'}">${t.label}</button>`
+    ).join('');
+    themeGroup.querySelectorAll('.thm-btn').forEach((b) => b.addEventListener('click', () => applyTheme(b.dataset.theme, true)));
+    document.querySelectorAll('.cut-btn').forEach((b) => b.addEventListener('click', () => applyLayout(b.dataset.cut, true)));
+    document.querySelectorAll('.flt-btn').forEach((b) => b.addEventListener('click', () => applyFilter(b.dataset.filter, true)));
+    document.querySelectorAll('.stk-btn').forEach((b) => b.addEventListener('click', () => {
+      const s = normalizeSticker({
+        emoji: b.dataset.sticker,
+        slotIdx: stickers.length % layoutCut,
+        side: stickers.length % 2 === 0 ? 'left' : 'right',
+        jitterX: Math.random() * 0.45 - 0.22,
+        jitterY: Math.random() * 0.35 - 0.18
+      });
+      stickers.push(s); renderStrip(); sendBroadcast({ type: 'sticker', ...s });
+    }));
+    document.getElementById('btnClearStickers').addEventListener('click', () => { stickers.length = 0; renderStrip(); sendBroadcast({ type: 'clearStickers' }); });
+    document.getElementById('captionInput').addEventListener('input', renderStrip);
+    document.getElementById('showDateCheck').addEventListener('change', renderStrip);
+
+    document.getElementById('btnConnect').addEventListener('click', async () => {
+      const client = initSupabase();
+      if (!client) return;
+      clearInterval(liveTimer);
+      isLive = false;
+      isBusy = false;
+      document.getElementById('btnLive').textContent = 'Mulai Live';
+      const code = (document.getElementById('roomInput').value || 'LDR123').trim().toUpperCase();
+      if (channel) await client.removeChannel(channel);
+      isSub = false; statusEl.textContent = `Connecting ${code}...`;
+      channel = client.channel(`photobooth-${code}`, { config: { broadcast: { self: false } } });
+      channel.on('broadcast', { event: 'live' }, async ({ payload }) => {
+        if (!payload) return;
+        if (payload.type === 'frame' && payload.dataUrl) { remoteLive.src = payload.dataUrl; remoteLive.style.display = 'block'; remoteIdle.style.display = 'none'; }
+        else if (payload.type === 'snap' && payload.dataUrl) { partnerPhotos[typeof payload.slotIndex === 'number' ? payload.slotIndex : partnerPhotos.length] = await loadImg(payload.dataUrl); renderStrip(); }
+        else if (payload.type === 'session') runBoothSession(false);
+        else if (payload.type === 'theme') applyTheme(payload.value, false);
+        else if (payload.type === 'filter') applyFilter(payload.value, false);
+        else if (payload.type === 'layout') applyLayout(payload.value, false);
+        else if (payload.type === 'sticker') { stickers.push(normalizeSticker(payload)); renderStrip(); }
+        else if (payload.type === 'clearStickers') { stickers.length = 0; renderStrip(); }
+      });
+      channel.subscribe((st, err) => {
+        statusEl.textContent = `${code}: ${st}`;
+        isSub = st === 'SUBSCRIBED';
+        log(`Status: ${st}${err ? ' | ' + err.message : ''}`);
+      });
+    });
+
+    document.getElementById('btnCopyLink').addEventListener('click', () => {
+      const url = `${location.origin}${location.pathname}?room=${(document.getElementById('roomInput').value || 'LDR123').trim().toUpperCase()}`;
+      navigator.clipboard?.writeText(url); log('Link disalin: ' + url);
+    });
+
+    document.getElementById('btnLive').addEventListener('click', async () => {
+      const btn = document.getElementById('btnLive');
+      if (isLive) { clearInterval(liveTimer); isLive = false; btn.textContent = 'Mulai Live'; log('Live dihentikan.'); return; }
+      if (!(await ensureCamera())) return;
+      isLive = true; btn.textContent = 'Stop Live'; log('Live frame dimulai.');
+      const loop = () => {
+        clearInterval(liveTimer);
+        liveTimer = setInterval(async () => {
+          if (!channel || !isSub || !isLive || sendingFrame) return;
+          const frame = snapDataUrl(240, 180, 0.35);
+          if (!frame) return;
+          sendingFrame = true;
+          try { await sendBroadcast({ type: 'frame', dataUrl: frame }); }
+          finally { sendingFrame = false; }
+        }, Number(document.getElementById('fpsSelect').value || 220));
+      };
+      loop(); document.getElementById('fpsSelect').onchange = loop;
+    });
+
+    document.getElementById('btnFlip').addEventListener('click', async () => {
+      facingMode = facingMode === 'user' ? 'environment' : 'user';
+      isMirrored = facingMode === 'user';
+      document.getElementById('btnMirror').textContent = `🪞 Mirror: ${isMirrored ? 'ON' : 'OFF'}`;
+      localVideo.srcObject?.getTracks().forEach((t) => t.stop()); localVideo.srcObject = null;
+      await ensureCamera(); applyFilter(filterKey, false);
+    });
+    document.getElementById('btnMirror').addEventListener('click', () => { isMirrored = !isMirrored; document.getElementById('btnMirror').textContent = `🪞 Mirror: ${isMirrored ? 'ON' : 'OFF'}`; applyFilter(filterKey, false); });
+    document.getElementById('btnSound').addEventListener('click', () => { soundOn = !soundOn; document.getElementById('btnSound').textContent = `🔊 Shutter: ${soundOn ? 'ON' : 'OFF'}`; });
+    document.getElementById('btnSnapOne').addEventListener('click', async () => { if (await ensureCamera()) await captureSingleSlot(myPhotos.length % layoutCut); });
+    document.getElementById('btnBoothSession').addEventListener('click', () => runBoothSession(true));
+    document.getElementById('btnClear').addEventListener('click', () => { myPhotos.length = 0; partnerPhotos.length = 0; stickers.length = 0; renderStrip(); });
+    document.getElementById('btnDownload').addEventListener('click', () => {
+      const a = document.createElement('a'); a.download = `photobooth-ldr-${Date.now()}.png`; a.href = stripCanvas.toDataURL('image/png'); a.click();
+    });
+
+    const urlRoom = new URLSearchParams(location.search).get('room');
+    if (urlRoom) document.getElementById('roomInput').value = urlRoom.toUpperCase();
+    renderStrip();
+  </script>
+</body>
+</html>
